@@ -275,6 +275,12 @@ uint64_t silkpre_expmod_gas(const uint8_t* ptr, size_t len, int rev) {
     if (intx::count_significant_words(base_len256) > 1 || intx::count_significant_words(exp_len256) > 1 ||
         intx::count_significant_words(mod_len256) > 1) {
         return UINT64_MAX;
+    } else if (rev >= EVMC_OSAKA) {
+        // EIP-7823: each of the length inputs (base, exponent and modulus) MUST
+        // be less than or equal to 8192 bits (1024 bytes).
+        if (base_len256 > 1024 || exp_len256 > 1024 || mod_len256 > 1024) {
+            return UINT64_MAX;
+        }
     }
 
     uint64_t base_len64{static_cast<uint64_t>(base_len256)};
