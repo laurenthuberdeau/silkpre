@@ -226,8 +226,40 @@ static intx::uint256 mult_complexity_eip2565(const intx::uint256& max_length) no
     return words * words;
 }
 
+static intx::uint256 mult_complexity_eip7883(const intx::uint256& max_length) noexcept {
+    const intx::uint256 words{(max_length + 7) >> 3};  // ⌈max_length/8⌉
+    if (max_length > 32) {
+        return 2 * words * words;
+    } else {
+        return 16;
+    }
+}
+
+static intx::uint256 expmod_iteration_count(intx::uint256 exp_len256, unsigned bit_len, int rev) noexcept {
+    intx::uint256 adjusted_exponent_len{0};
+    if (exp_len256 > 32) {
+        const intx::uint256 exp_mult{rev < EVMC_OSAKA ? 8u : 16u};
+        adjusted_exponent_len = exp_mult * (exp_len256 - 32);
+    }
+    if (bit_len > 1) {
+        adjusted_exponent_len += bit_len - 1;
+    }
+
+    return std::max(adjusted_exponent_len, intx::uint256{1});
+}
+
+static uint64_t expmod_min_gas(int rev) {
+    if (rev < EVMC_BERLIN) {
+        return 0; // Prior to Berlin, minimum gas is 0.
+    } else if (rev < EVMC_OSAKA) {
+        return 200; // From Berlin to pre-Osaka (Prague), minimum gas is 200.
+    } else {
+        return 500; // From Osaka onwards, minimum gas is 500.
+    }
+}
+
 uint64_t silkpre_expmod_gas(const uint8_t* ptr, size_t len, int rev) {
-    const uint64_t min_gas{rev < EVMC_BERLIN ? 0 : 200u};
+    const uint64_t min_gas{expmod_min_gas(rev)};
 
     std::basic_string<uint8_t> input(ptr, len);
     right_pad(input, 3 * 32);
@@ -262,25 +294,17 @@ uint64_t silkpre_expmod_gas(const uint8_t* ptr, size_t len, int rev) {
     }
     unsigned bit_len{256 - clz(exp_head)};
 
-    intx::uint256 adjusted_exponent_len{0};
-    if (exp_len256 > 32) {
-        adjusted_exponent_len = 8 * (exp_len256 - 32);
-    }
-    if (bit_len > 1) {
-        adjusted_exponent_len += bit_len - 1;
-    }
-
-    if (adjusted_exponent_len < 1) {
-        adjusted_exponent_len = 1;
-    }
+    const intx::uint256 iteration_count{expmod_iteration_count(exp_len256, bit_len, rev)};
 
     const intx::uint256 max_length{std::max(mod_len256, base_len256)};
 
     intx::uint256 gas;
     if (rev < EVMC_BERLIN) {
-        gas = mult_complexity_eip198(max_length) * adjusted_exponent_len / 20;
+        gas = mult_complexity_eip198(max_length) * iteration_count / 20;
+    } else if (rev < EVMC_OSAKA) {
+        gas = mult_complexity_eip2565(max_length) * iteration_count / 3;
     } else {
-        gas = mult_complexity_eip2565(max_length) * adjusted_exponent_len / 3;
+        gas = mult_complexity_eip2565(max_length) * iteration_count;
     }
 
     if (intx::count_significant_words(gas) > 1) {
